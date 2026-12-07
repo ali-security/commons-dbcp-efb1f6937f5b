@@ -60,6 +60,27 @@ public class TestDelegatingConnection extends TestCase {
         assertTrue(s.length() > 0);
     }
 
+    /**
+     * toString() must not display the user name reported by the driver's metadata.
+     */
+    public void testConnectionToStringDoesNotDisplayUserName() throws Exception {
+        final String userName = "secretUserName";
+        TesterConnection tc = new TesterConnection(userName, "secretPassword");
+        tc._metaData = new TesterDatabaseMetaData() {
+            public String getURL() throws SQLException {
+                return "jdbc:apache:commons:testdriver";
+            }
+            public String getUserName() throws SQLException {
+                return userName;
+            }
+        };
+        DelegatingConnection dc = new DelegatingConnection(tc);
+        String s = dc.toString();
+        assertTrue(s, s.indexOf("jdbc:apache:commons:testdriver") >= 0);
+        assertTrue(s, s.indexOf(userName) < 0);
+        assertTrue(s, s.indexOf("UserName") < 0);
+    }
+
     public void testHashCodeEqual() {
         DelegatingConnection conn2 = new DelegatingConnection(delegateConn);
         assertEquals(conn.hashCode(), conn2.hashCode());

@@ -43,6 +43,22 @@ public class DriverConnectionFactory implements ConnectionFactory {
     protected Properties _props = null;
 
     public String toString() {
-        return this.getClass().getName() + " [" + String.valueOf(_driver) + ";" + String.valueOf(_connectUri) + ";"  + String.valueOf(_props) + "]";
+        return this.getClass().getName() + " [" + String.valueOf(_driver) + ";" + String.valueOf(_connectUri) + ";"  + String.valueOf(cloneWithoutCredentials(_props)) + "]";
+    }
+
+    /**
+     * Clones the given {@link Properties} without the standard "user" or "password" entries.
+     *
+     * @param properties may be null
+     * @return a clone of the input without the standard "user" or "password" entries.
+     */
+    private static Properties cloneWithoutCredentials(Properties properties) {
+        if (properties != null) {
+            Properties temp = (Properties) properties.clone();
+            temp.remove("user");
+            temp.remove("password");
+            return temp;
+        }
+        return properties;
     }
 }

@@ -119,8 +119,6 @@ public class DelegatingConnection extends AbandonedTrace
                     if (meta != null) {
                         StringBuffer sb = new StringBuffer();
                         sb.append(meta.getURL());
-                        sb.append(", UserName=");
-                        sb.append(meta.getUserName());
                         sb.append(", ");
                         sb.append(meta.getDriverName());
                         s = sb.toString();
