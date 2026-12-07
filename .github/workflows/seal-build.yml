@@ -1,0 +1,104 @@
+name: seal-build
+
+# Upstream (Apache Commons DBCP 1.4, SVN era) ships no CI. This workflow mirrors
+# README.txt: "DBCP 1.4 compiles and runs under JDK 1.6 only (JDBC 4)" and
+# "type mvn package". JDK 6 matches the release Build-Jdk (1.6.0_17).
+
+on:
+  workflow_dispatch:
+    inputs:
+      test-filter:
+        description: "Surefire -Dtest selector; empty runs the full suite"
+        required: false
+        default: ""
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      JDK_URL: https://cdn.azul.com/zulu/bin/zulu6.22.0.3-jdk6.0.119-linux_x64.tar.gz
+      MAVEN_URL: https://archive.apache.org/dist/maven/maven-3/3.2.5/binaries/apache-maven-3.2.5-bin.tar.gz
+      MAVEN_OPTS: -Xmx1g -XX:MaxPermSize=256m
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache JDK 6 and Maven 3.2.5
+        id: tools-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/seal-tools
+          key: seal-tools-${{ runner.os }}-${{ runner.arch }}-zulu6.22.0.3-maven3.2.5
+
+      - name: Download JDK 6 and Maven 3.2.5
+        if: steps.tools-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p ~/seal-tools/jdk ~/seal-tools/maven
+          curl -fsSL "$JDK_URL" | tar -xz -C ~/seal-tools/jdk --strip-components=1
+          curl -fsSL "$MAVEN_URL" | tar -xz -C ~/seal-tools/maven --strip-components=1
+
+      - name: Cache Maven repository
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: seal-m2-${{ runner.os }}-${{ hashFiles('pom.xml') }}
+          restore-keys: seal-m2-${{ runner.os }}-
+
+      - name: Configure toolchain
+        run: |
+          set -euo pipefail
+          echo "JAVA_HOME=$HOME/seal-tools/jdk" >> "$GITHUB_ENV"
+          echo "$HOME/seal-tools/jdk/bin" >> "$GITHUB_PATH"
+          echo "$HOME/seal-tools/maven/bin" >> "$GITHUB_PATH"
+          # JDK 6 cannot negotiate TLS with Maven Central; use its plain-HTTP mirror.
+          mkdir -p ~/.m2
+          cat > "$RUNNER_TEMP/settings.xml" <<'EOF'
+          <settings>
+            <mirrors>
+              <mirror>
+                <id>central-http</id>
+                <mirrorOf>*</mirrorOf>
+                <url>http://insecure.repo1.maven.org/maven2</url>
+              </mirror>
+            </mirrors>
+          </settings>
+          EOF
+
+      - name: Build and test (mvn package)
+        run: |
+          set -euo pipefail
+          java -version
+          SKIPS="-Drat.skip=true -Dclirr.skip=true -Dcheckstyle.skip=true -Dfindbugs.skip=true -Dpmd.skip=true -Dcobertura.skip=true -Dmaven.javadoc.skip=true -Dgpg.skip=true"
+          if [ -n "${{ inputs.test-filter }}" ]; then
+            mvn -B -V -e -s "$RUNNER_TEMP/settings.xml" $SKIPS clean package -Dtest='${{ inputs.test-filter }}' -DfailIfNoTests=false
+          else
+            mvn -B -V -e -s "$RUNNER_TEMP/settings.xml" $SKIPS clean package
+          fi
+
+      - name: Test summary
+        if: always()
+        run: |
+          python3 - <<'EOF'
+          import glob, xml.etree.ElementTree as ET
+          total = fail = err = skip = 0
+          skipped = []
+          for f in sorted(glob.glob("target/surefire-reports/TEST-*.xml")):
+              r = ET.parse(f).getroot()
+              total += int(r.get("tests", 0)); fail += int(r.get("failures", 0))
+              err += int(r.get("errors", 0)); skip += int(r.get("skipped", 0) or 0)
+              for tc in r.iter("testcase"):
+                  if tc.find("skipped") is not None:
+                      s = tc.find("skipped")
+                      skipped.append(f"{tc.get('classname')}.{tc.get('name')}: {s.get('message') or 'no reason given'}")
+          for s in skipped:
+              print("SKIPPED", s)
+          print(f"TOTAL tests={total} failures={fail} errors={err} skipped={skip} passed={total - fail - err - skip}")
+          EOF
+
+      - name: Upload jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: commons-dbcp-jar
+          path: target/commons-dbcp-1.4.jar
+          if-no-files-found: error
